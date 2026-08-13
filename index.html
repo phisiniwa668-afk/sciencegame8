@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR Science Game: ประโยชน์ของอาหารและน้ำและการดูแลชีวิต</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Kanit -->
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Hands & Drawing Utils CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    
+    <style>
+        body {
+            font-family: 'Kanit', sans-serif;
+            touch-action: none; /* Prevent browser scrolling during gameplay */
+        }
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.88);
+            backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.5);
+        }
+        .mirror-mode {
+            transform: scaleX(-1);
+        }
+        canvas {
+            touch-action: none;
+        }
+        /* Pulse animation for index finger target */
+        @keyframes pointerPulse {
+            0% { transform: scale(1); opacity: 0.8; }
+            50% { transform: scale(1.25); opacity: 0.4; }
+            100% { transform: scale(1); opacity: 0.8; }
+        }
+        .pointer-ring {
+            animation: pointerPulse 1.2s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-cyan-500 via-indigo-600 to-teal-500 h-screen w-screen overflow-hidden flex flex-col justify-between select-none">
+
+    <!-- Header Section -->
+    <header class="w-full p-3 sm:p-4 flex justify-between items-center z-20 glass-panel shadow-lg">
+        <div class="flex items-center space-x-3">
+            <span class="text-3xl sm:text-4xl animate-bounce">💧</span>
+            <div>
+                <h1 class="text-xs sm:text-base md:text-lg font-bold text-slate-800 leading-tight">ภารกิจ AR: พลังแห่งน้ำ อาหาร และการดูแลชีวิต</h1>
+                <p class="text-xs text-indigo-700 font-medium" id="level-indicator">ด่านที่ 1/3: คัดแยกประโยชน์ของน้ำ</p>
+            </div>
+        </div>
+        <div class="flex items-center space-x-2 sm:space-x-4">
+            <div class="bg-amber-100 border border-amber-300 px-2.5 sm:px-3.5 py-1 rounded-full text-amber-900 text-xs sm:text-sm font-semibold flex items-center space-x-1 shadow-sm">
+                <span>⭐ <span class="hidden sm:inline">คะแนน:</span></span>
+                <span id="score-display" class="text-amber-700 font-bold">0</span>
+            </div>
+            <div class="bg-rose-100 border border-rose-300 px-2.5 sm:px-3.5 py-1 rounded-full text-rose-900 text-xs sm:text-sm font-semibold flex items-center space-x-1 shadow-sm">
+                <span>🔥 <span class="hidden sm:inline">คอมโบ:</span></span>
+                <span id="combo-display" class="text-rose-700 font-bold">0</span>
+            </div>
+            <div class="bg-blue-100 border border-blue-300 px-2.5 sm:px-3.5 py-1 rounded-full text-blue-900 text-xs sm:text-sm font-semibold shadow-sm">
+                <span>⏱️ <span id="timer-display" class="font-bold">60</span>s</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Game Area / AR Viewport -->
+    <main class="relative flex-1 w-full overflow-hidden flex items-center justify-center">
+        <!-- Video Element (Webcam Feed) -->
+        <video id="webcam" class="absolute inset-0 w-full h-full object-cover mirror-mode" autoplay playsinline muted></video>
+        <!-- Canvas Overlay for AR Graphics & Landmarks -->
+        <canvas id="output_canvas" class="absolute inset-0 w-full h-full object-cover mirror-mode z-10"></canvas>
+
+        <!-- Fallback Banner -->
+        <div id="fallback-banner" class="absolute top-4 left-1/2 -translate-x-1/2 z-30 bg-amber-500/95 backdrop-blur text-white px-4 py-1.5 rounded-full text-xs font-semibold shadow-xl hidden">
+            ⚠️ โหมดใช้สัมผัส/เมาส์: ใช้นิ้วชี้หรือเมาส์ลากวัตถุได้เลย (ไม่พบกล้อง)
+        </div>
+
+        <!-- Gesture Mode Indicator -->
+        <div id="gesture-indicator" class="absolute top-4 right-4 z-30 bg-slate-900/80 text-teal-300 border border-teal-500/40 px-3 py-1.5 rounded-xl text-xs font-medium backdrop-blur-md flex items-center space-x-2 shadow-lg">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
+            <span>👆 ใช้ **ปลายนิ้วชี้** ในการชี้จับไอเทม</span>
+        </div>
+
+        <!-- FPS Counter -->
+        <div class="absolute bottom-4 left-4 z-30 bg-black/60 text-white px-2.5 py-1 rounded-lg text-xs backdrop-blur-sm border border-white/20">
+            FPS: <span id="fps-display">0</span>
+        </div>
+
+        <!-- MODAL 1: Start Game Modal -->
+        <div id="start-modal" class="absolute inset-0 z-40 bg-slate-900/75 backdrop-blur-md flex items-center justify-center p-4 transition-all duration-300">
+            <div class="glass-panel p-6 sm:p-8 rounded-3xl max-w-md w-full text-center shadow-2xl space-y-5 border border-white/50">
+                <div class="text-6xl animate-bounce">🌱🐾</div>
+                <h2 class="text-2xl font-extrabold text-slate-800">ภารกิจวิทยาศาสตร์ AR</h2>
+                <div class="text-xs sm:text-sm text-slate-700 leading-relaxed text-left bg-blue-50/80 p-4 rounded-2xl border border-blue-200 space-y-2">
+                    <p class="font-bold text-indigo-900 text-center">🎯 วิธีการเล่น:</p>
+                    <p>1. ยื่นมือเข้าหากล้อง แล้วใช้ <b>"ปลายนิ้วชี้" 👆</b> ชี้ทาบลงบนกล่องไอเทม</p>
+                    <p>2. แตะค้างไว้ที่ไอเทมเพื่อลากไปวางในช่องเป้าหมายที่ถูกต้อง</p>
+                    <p>3. เรียนรู้สรุปความรู้ทางวิทยาศาสตร์เมื่อผ่านในแต่ละด่าน!</p>
+                </div>
+                <button onclick="startGame()" class="w-full py-3.5 bg-gradient-to-r from-emerald-500 via-teal-600 to-indigo-600 text-white font-bold rounded-2xl shadow-xl hover:opacity-95 transition transform active:scale-95 text-lg flex items-center justify-center space-x-2">
+                    <span>🚀 เริ่มเล่นเกม</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- MODAL 2: Educational Content Summary Modal (Shows after each level) -->
+        <div id="summary-modal" class="absolute inset-0 z-40 bg-slate-900/80 backdrop-blur-md flex items-center justify-center p-4 hidden transition-all duration-300">
+            <div class="glass-panel p-6 sm:p-8 rounded-3xl max-w-lg w-full shadow-2xl space-y-5 border border-white/60">
+                <div class="flex items-center space-x-3 border-b border-slate-200 pb-3">
+                    <span class="text-4xl" id="summary-icon">💡</span>
+                    <div>
+                        <h3 class="text-xl font-bold text-slate-800" id="summary-title">สรุปเนื้อหาด่านที่ 1</h3>
+                        <p class="text-xs text-teal-600 font-semibold">เกร็ดความรู้วิทยาศาสตร์การดูแลชีวิต</p>
+                    </div>
+                </div>
+
+                <div id="summary-content" class="text-xs sm:text-sm text-slate-700 leading-relaxed space-y-3 max-h-[50vh] overflow-y-auto pr-1">
+                    <!-- Dynamic summary content injected here -->
+                </div>
+
+                <div class="pt-2">
+                    <button onclick="proceedToNextLevel()" class="w-full py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold rounded-2xl shadow-lg hover:opacity-95 transition transform active:scale-95 text-base flex items-center justify-center space-x-2">
+                        <span>ลุยด่านต่อไป 🚀</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL 3: Final Victory Modal -->
+        <div id="victory-modal" class="absolute inset-0 z-40 bg-slate-900/85 backdrop-blur-md flex items-center justify-center p-4 hidden transition-all duration-300">
+            <div class="glass-panel p-8 rounded-3xl max-w-md w-full text-center shadow-2xl space-y-5 border border-white/60">
+                <div class="text-6xl animate-bounce">🎉🏆</div>
+                <h2 class="text-3xl font-black text-slate-800">ภารกิจสำเร็จลุล่วง!</h2>
+                <p class="text-xs sm:text-sm text-slate-600">คุณเรียนรู้คุณประโยชน์ของน้ำ อาหาร และการดูแลสัตว์เลี้ยงได้อย่างยอดเยี่ยม</p>
+                
+                <div class="bg-gradient-to-br from-slate-50 to-indigo-50 p-4 rounded-2xl flex justify-around text-slate-700 border border-slate-200 shadow-inner">
+                    <div>
+                        <div class="text-xs text-slate-500">คะแนนรวม</div>
+                        <div id="final-score" class="text-3xl font-extrabold text-emerald-600">0</div>
+                    </div>
+                    <div>
+                        <div class="text-xs text-slate-500">ระดับความสำเร็จ</div>
+                        <div id="final-rank" class="text-3xl font-extrabold text-amber-500">⭐⭐⭐</div>
+                    </div>
+                </div>
+
+                <button onclick="resetGame()" class="w-full py-3.5 bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold rounded-2xl shadow-xl hover:opacity-95 transition transform active:scale-95 text-base">
+                    🔄 เล่นใหม่อีกครั้ง
+                </button>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer Guide Panel -->
+    <footer class="w-full p-2.5 sm:p-3 z-20 glass-panel text-center text-xs text-slate-700 font-medium shadow-t-md">
+        💡 คำแนะนำ: ยื่นมือแล้วใช้ **ปลายนิ้วชี้ 👆** แตะทาบลงบนไอเทมเพื่อลากไปวางในกล่องเป้าหมาย
+    </footer>
+
+    <script>
+        /**
+         * Web Audio API Sound Effects Synthesizer
+         * Guarantees fast, offline sound effects without external audio files
+         */
+        class SoundEngine {
+            constructor() {
+                this.ctx = null;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            // Play short click tone
+            playClick() {
+                this.init();
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(600, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(800, this.ctx.currentTime + 0.05);
+                gain.gain.setValueAtTime(0.15, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.05);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.05);
+            }
+
+            // Play item grab pop tone
+            playGrab() {
+                this.init();
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(300, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(550, this.ctx.currentTime + 0.08);
+                gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.08);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.08);
+            }
+
+            // Play correct placement sound (High pleasant chime)
+            playSuccess() {
+                this.init();
+                const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+                notes.forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime + (idx * 0.06));
+                    gain.gain.setValueAtTime(0.18, this.ctx.currentTime + (idx * 0.06));
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + (idx * 0.06) + 0.25);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(this.ctx.currentTime + (idx * 0.06));
+                    osc.stop(this.ctx.currentTime + (idx * 0.06) + 0.25);
+                });
+            }
+
+            // Play wrong placement sound (Low error buzz)
+            playError() {
+                this.init();
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(180, this.ctx.currentTime);
+                osc.frequency.linearRampToValueAtTime(110, this.ctx.currentTime + 0.2);
+                gain.gain.setValueAtTime(0.25, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.2);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.2);
+            }
+
+            // Play Level Win / Fanfare sound
+            playLevelComplete() {
+                this.init();
+                const arpeggio = [440, 554.37, 659.25, 880, 1108.73]; // A Major Fanfare
+                arpeggio.forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime + (idx * 0.09));
+                    gain.gain.setValueAtTime(0.2, this.ctx.currentTime + (idx * 0.09));
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + (idx * 0.09) + 0.35);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(this.ctx.currentTime + (idx * 0.09));
+                    osc.stop(this.ctx.currentTime + (idx * 0.09) + 0.35);
+                });
+            }
+        }
+
+        const soundFX = new SoundEngine();
+    </script>
+
+    <script>
+        // Game Configuration & States
+        let currentLevel = 0;
+        let score = 0;
+        let combo = 0;
+        let timeLeft = 60;
+        let timerInterval = null;
+        let gameActive = false;
+
+        // FPS Calculation
+        let frameCount = 0;
+        let lastFpsUpdate = 0;
+        let currentFps = 0;
+
+        // Index Finger Interaction & Physics States
+        let indexFingerPos = { x: 0, y: 0, isTouching: false };
+        let activeDraggable = null;
+        let mousePos = { x: 0, y: 0, isDown: false };
+        
+        // Particle System
+        let particles = [];
+
+        // Levels Data & Educational Summaries
+        const levelsData = [
+            {
+                levelNum: 1,
+                title: "ประโยชน์ของน้ำต่อตนเองและสัตว์",
+                question: "เลือกไอเทมที่เป็น 'ประโยชน์สำคัญของน้ำ'",
+                items: [
+                    { id: 1, text: "💧 ดื่มเพื่อความชุ่มชื้นและระบบย่อย", type: "correct" },
+                    { id: 2, text: "🐶 ช่วยให้สุนัขระบายความร้อน", type: "correct" },
+                    { id: 3, text: "🧼 ช่วยขับถ่ายและหมุนเวียนเลือด", type: "correct" },
+                    { id: 4, text: "🚫 ปล่อยให้สัตว์เลี้ยงขาดน้ำนานๆ", type: "incorrect" }
+                ],
+                dropZones: [
+                    { id: "zone-correct", label: "✅ ประโยชน์ของน้ำ" },
+                    { id: "zone-incorrect", label: "❌ ข้อควรระวัง / ไม่ถูกต้อง" }
+                ],
+                summary: {
+                    icon: "💧",
+                    title: "สรุปบทเรียน: ความสำคัญและประโยชน์ของน้ำ",
+                    bullets: [
+                        "<b>สำหรับมนุษย์:</b> น้ำเป็นส่วนประกอบกว่า 70% ของร่างกาย ช่วยในการลำเลียงสารอาหาร ปรับอุณหภูมิ และช่วยให้ระบบย่อยอาหารทำงานปกติ",
+                        "<b>สำหรับสัตว์เลี้ยง:</b> น้ำสะอาดช่วยคลายร้อน ป้องกันภาวะฮีทสโตรก (Heatstroke) และลดความเสี่ยงการเกิดโรคไตในสัตว์",
+                        "<b>ข้อควรปฏิบัติ:</b> ควรวางชามน้ำสะอาดไว้ให้สัตว์เลี้ยงตลอดเวลา และเปลี่ยนน้ำใหม่ทุกวัน"
+                    ]
+                }
+            },
+            {
+                levelNum: 2,
+                title: "การดูแลอาหารให้สัตว์เลี้ยงและตนเอง",
+                question: "เลือกพฤติกรรม 'การดูแลอาหารที่ถูกต้อง'",
+                items: [
+                    { id: 5, text: "🥗 กินอาหารครบ 5 หมู่ในปริมาณที่พอดี", type: "correct" },
+                    { id: 6, text: "🐱 ให้โบลิ่งอาหารเม็ดสะอาดแก่แมว", type: "correct" },
+                    { id: 7, text: "🍞 ให้สัตว์กินอาหารขึ้นราหรือบูดเน่า", type: "incorrect" },
+                    { id: 8, text: "🍗 ให้อาหารปรุงรสเค็มจัดแก่สุนัข", type: "incorrect" }
+                ],
+                dropZones: [
+                    { id: "zone-correct", label: "✅ พฤติกรรมที่ถูกต้อง" },
+                    { id: "zone-incorrect", label: "❌ พฤติกรรมที่ไม่เหมาะสม" }
+                ],
+                summary: {
+                    icon: "🥗",
+                    title: "สรุปบทเรียน: หลักโภชนาการและการดูแลอาหาร",
+                    bullets: [
+                        "<b>การดูแลตนเอง:</b> การรับประทานอาหารครบ 5 หมู่ช่วยให้ร่างกายเจริญเติบโต ซ่อมแซมส่วนที่สึกหรอ และสร้างภูมิคุ้มกันโรค",
+                        "<b>การดูแลสัตว์เลี้ยง:</b> อาหารของมนุษย์มักมีโซเดียม (ความเค็ม) สูงเกินไปสำหรับสัตว์เลี้ยง อาจส่งผลเสียต่อไตของสุนัขและแมว",
+                        "<b>ความสะอาด:</b> ไม่ควรนำอาหารหมดอายุหรือบูดเน่ามาให้สัตว์เลี้ยง เพราะอาจทำให้ติดเชื้อในระบบทางเดินอาหาร"
+                    ]
+                }
+            },
+            {
+                levelNum: 3,
+                title: "ประโยชน์และอันตรายของอาหารบางประเภท",
+                question: "เลือกไอเทมที่เป็น 'ประโยชน์ หรือ ข้อควรระวังของอาหาร'",
+                items: [
+                    { id: 9, text: "⚡ ให้พลังงานในการทำกิจกรรม", type: "correct" },
+                    { id: 10, text: "🥩 โปรตีนช่วยเสริมสร้างกล้ามเนื้อ", type: "correct" },
+                    { id: 11, text: "🍫 ให้สุนัขกินช็อกโกแลต (อันตรายถึงชีวิต)", type: "incorrect" },
+                    { id: 12, text: "🧅 ให้สัตว์กินหัวหอมหรือกระเทียม", type: "incorrect" }
+                ],
+                dropZones: [
+                    { id: "zone-correct", label: "✅ ถูกต้อง / ประโยชน์" },
+                    { id: "zone-incorrect", label: "❌ อันตราย / ข้อห้าม" }
+                ],
+                summary: {
+                    icon: "⚠️",
+                    title: "สรุปบทเรียน: อาหารที่เป็นพิษต่อสัตว์เลี้ยง",
+                    bullets: [
+                        "<b>ช็อกโกแลต & คาเฟอีน:</b> มีสาร Theobromine ซึ่งเป็นพิษร้ายแรงต่อหัวใจและระบบประสาทของสุนัขและแมว",
+                        "<b>หัวหอม & กระเทียม:</b> ทำลายเม็ดเลือดแดงของสัตว์เลี้ยง อาจทำให้เกิดภาวะโลหิตจางขั้นรุนแรง",
+                        "<b>ข้อแนะนำ:</b> สังเกตพฤติกรรมสัตว์เลี้ยง หากเผลอกินอาหารที่เป็นพิษ ให้รีบพาไปพบสัตวแพทย์ทันที"
+                    ]
+                }
+            }
+        ];
+
+        let currentLevelItems = [];
+        let currentDropZones = [];
+
+        // DOM Elements
+        const videoElement = document.getElementById('webcam');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const scoreDisplay = document.getElementById('score-display');
+        const comboDisplay = document.getElementById('combo-display');
+        const timerDisplay = document.getElementById('timer-display');
+        const fpsDisplay = document.getElementById('fps-display');
+        const levelIndicator = document.getElementById('level-indicator');
+        const startModal = document.getElementById('start-modal');
+        const summaryModal = document.getElementById('summary-modal');
+        const victoryModal = document.getElementById('victory-modal');
+        const fallbackBanner = document.getElementById('fallback-banner');
+
+        function resizeCanvas() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+            if (gameActive) {
+                loadLevel(currentLevel, false); 
+            }
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function startGame() {
+            soundFX.playClick();
+            startModal.classList.add('hidden');
+            summaryModal.classList.add('hidden');
+            victoryModal.classList.add('hidden');
+            
+            score = 0;
+            combo = 0;
+            currentLevel = 0;
+            timeLeft = 60;
+            gameActive = true;
+            particles = [];
+            
+            updateUI();
+            loadLevel(currentLevel, true);
+            startTimer();
+        }
+
+        function resetGame() {
+            startGame();
+        }
+
+        function updateUI() {
+            scoreDisplay.textContent = score;
+            comboDisplay.textContent = combo;
+            timerDisplay.textContent = timeLeft;
+        }
+
+        function startTimer() {
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                if (!gameActive) return;
+                timeLeft--;
+                timerDisplay.textContent = timeLeft;
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    finishLevel();
+                }
+            }, 1000);
+        }
+
+        function loadLevel(levelIndex, resetItems = true) {
+            if (levelIndex >= levelsData.length) {
+                triggerVictory();
+                return;
+            }
+            const lvl = levelsData[levelIndex];
+            levelIndicator.textContent = `ด่านที่ ${lvl.levelNum}/3: ${lvl.title}`;
+            
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            
+            const zoneWidth = Math.min(340, w * 0.44);
+            const zoneHeight = Math.min(110, h * 0.15);
+            
+            currentDropZones = lvl.dropZones.map((zone, idx) => ({
+                ...zone,
+                x: w * (idx === 0 ? 0.28 : 0.72),
+                y: h * 0.8,
+                width: zoneWidth,
+                height: zoneHeight
+            }));
+
+            if (resetItems) {
+                const totalItems = lvl.items.length;
+                currentLevelItems = lvl.items.map((item, idx) => {
+                    const spacing = w / (totalItems + 1);
+                    return {
+                        ...item,
+                        x: spacing * (idx + 1),
+                        y: h * 0.22,
+                        isDragging: false,
+                        isMatched: false
+                    };
+                });
+            }
+        }
+
+        // Triggered when all items in a level are matched
+        function finishLevel() {
+            gameActive = false;
+            clearInterval(timerInterval);
+            soundFX.playLevelComplete();
+
+            const lvlData = levelsData[currentLevel];
+            document.getElementById('summary-icon').textContent = lvlData.summary.icon;
+            document.getElementById('summary-title').textContent = lvlData.summary.title;
+            
+            const bulletsHTML = lvlData.summary.bullets.map(b => `
+                <div class="flex items-start space-x-2 bg-white/70 p-3 rounded-xl border border-slate-200/80 shadow-sm">
+                    <span class="text-emerald-500 font-bold">✓</span>
+                    <p class="text-slate-700">${b}</p>
+                </div>
+            `).join('');
+
+            document.getElementById('summary-content').innerHTML = bulletsHTML;
+            
+            summaryModal.classList.remove('hidden');
+        }
+
+        function proceedToNextLevel() {
+            soundFX.playClick();
+            summaryModal.classList.add('hidden');
+            currentLevel++;
+
+            if (currentLevel >= levelsData.length) {
+                triggerVictory();
+            } else {
+                gameActive = true;
+                timeLeft = 60;
+                updateUI();
+                loadLevel(currentLevel, true);
+                startTimer();
+            }
+        }
+
+        function triggerVictory() {
+            gameActive = false;
+            clearInterval(timerInterval);
+            soundFX.playLevelComplete();
+
+            document.getElementById('final-score').textContent = score;
+            
+            let rank = "⭐";
+            if (score > 180) rank = "⭐⭐⭐";
+            else if (score > 100) rank = "⭐⭐";
+            
+            document.getElementById('final-rank').textContent = rank;
+            
+            victoryModal.classList.remove('hidden');
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.65,
+            minTrackingConfidence: 0.65
+        });
+
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                if (gameActive) {
+                    await hands.send({ image: videoElement });
+                }
+            },
+            width: 1280,
+            height: 720
+        });
+
+        camera.start().catch(err => {
+            console.warn("Camera fallback active:", err);
+            fallbackBanner.classList.remove('hidden');
+            requestAnimationFrame(fallbackLoop);
+        });
+
+        function fallbackLoop() {
+            if (gameActive) {
+                onResults({ multiHandLandmarks: [] });
+            }
+            requestAnimationFrame(fallbackLoop);
+        }
+
+        function onResults(results) {
+            frameCount++;
+            const now = performance.now();
+            if (now - lastFpsUpdate > 1000) {
+                currentFps = Math.round((frameCount * 1000) / (now - lastFpsUpdate));
+                fpsDisplay.textContent = currentFps;
+                frameCount = 0;
+                lastFpsUpdate = now;
+            }
+
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // INDEX_FINGER_TIP landmark index is 8
+                const indexTip = landmarks[8];
+
+                const x = indexTip.x * canvasElement.width;
+                const y = indexTip.y * canvasElement.height;
+                
+                indexFingerPos.x = x;
+                indexFingerPos.y = y;
+                indexFingerPos.isTouching = true; // Always active when finger detected
+
+                // Draw Index Finger Cursor (Pulsing ring and target point)
+                canvasCtx.beginPath();
+                canvasCtx.arc(x, y, 22, 0, 2 * Math.PI);
+                canvasCtx.fillStyle = 'rgba(20, 184, 166, 0.3)';
+                canvasCtx.fill();
+                canvasCtx.lineWidth = 2;
+                canvasCtx.strokeStyle = '#0D9488';
+                canvasCtx.stroke();
+
+                canvasCtx.beginPath();
+                canvasCtx.arc(x, y, 8, 0, 2 * Math.PI);
+                canvasCtx.fillStyle = '#14B8A6';
+                canvasCtx.fill();
+                canvasCtx.lineWidth = 2;
+                canvasCtx.strokeStyle = '#FFFFFF';
+                canvasCtx.stroke();
+
+                // Draw minimal skeleton lines for visual feedback
+                if (window.drawConnectors && window.HAND_CONNECTIONS) {
+                    window.drawConnectors(canvasCtx, landmarks, window.HAND_CONNECTIONS, { color: '#00FFCC', lineWidth: 2 });
+                }
+            } else {
+                // Fallback Mouse / Touch
+                indexFingerPos.isTouching = mousePos.isDown;
+                indexFingerPos.x = mousePos.x;
+                indexFingerPos.y = mousePos.y;
+            }
+
+            if (gameActive) {
+                updateGamePhysicsAndInteraction();
+                renderGameElements(canvasCtx);
+                updateAndDrawParticles(canvasCtx);
+            }
+
+            canvasCtx.restore();
+        }
+
+        // Mouse & Touch Fallback Events
+        window.addEventListener('mousemove', (e) => {
+            mousePos.x = window.innerWidth - e.clientX; // Match mirror mode coordinate
+            mousePos.y = e.clientY;
+        });
+        window.addEventListener('mousedown', () => { mousePos.isDown = true; });
+        window.addEventListener('mouseup', () => { mousePos.isDown = false; activeDraggable = null; });
+
+        window.addEventListener('touchmove', (e) => {
+            if (e.touches.length > 0) {
+                mousePos.x = window.innerWidth - e.touches[0].clientX;
+                mousePos.y = e.touches[0].clientY;
+            }
+        }, { passive: true });
+        window.addEventListener('touchstart', (e) => {
+            if (e.touches.length > 0) {
+                mousePos.x = window.innerWidth - e.touches[0].clientX;
+                mousePos.y = e.touches[0].clientY;
+                mousePos.isDown = true;
+            }
+        });
+        window.addEventListener('touchend', () => { mousePos.isDown = false; activeDraggable = null; });
+
+        function updateGamePhysicsAndInteraction() {
+            const cursorX = indexFingerPos.x;
+            const cursorY = indexFingerPos.y;
+            const isTouching = indexFingerPos.isTouching;
+
+            currentLevelItems.forEach(item => {
+                if (item.isMatched) return;
+
+                const dx = cursorX - item.x;
+                const dy = cursorY - item.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                // Index finger collision grab range (~75px)
+                if (isTouching && (activeDraggable === null || activeDraggable === item.id)) {
+                    if (dist < 75 || item.isDragging) {
+                        if (!item.isDragging) {
+                            soundFX.playGrab();
+                        }
+                        item.isDragging = true;
+                        activeDraggable = item.id;
+                        
+                        // Smooth index finger follow movement
+                        item.x += (cursorX - item.x) * 0.35;
+                        item.y += (cursorY - item.y) * 0.35;
+                    }
+                } else {
+                    if (item.isDragging) {
+                        item.isDragging = false;
+                        activeDraggable = null;
+
+                        // Drop zone collision verification
+                        currentDropZones.forEach(zone => {
+                            if (
+                                item.x >= zone.x - zone.width/2 &&
+                                item.x <= zone.x + zone.width/2 &&
+                                item.y >= zone.y - zone.height/2 &&
+                                item.y <= zone.y + zone.height/2
+                            ) {
+                                const isCorrectZone = (zone.id === "zone-correct" && item.type === "correct") ||
+                                                      (zone.id === "zone-incorrect" && item.type === "incorrect");
+                                if (isCorrectZone) {
+                                    item.isMatched = true;
+                                    score += 25 + (combo * 5);
+                                    combo++;
+                                    updateUI();
+                                    soundFX.playSuccess();
+                                    
+                                    spawnParticles(item.x, item.y, zone.id === "zone-correct" ? '#10B981' : '#F59E0B');
+
+                                    if (currentLevelItems.every(i => i.isMatched)) {
+                                        setTimeout(() => {
+                                            finishLevel();
+                                        }, 600);
+                                    }
+                                } else {
+                                    combo = 0;
+                                    score = Math.max(0, score - 5);
+                                    updateUI();
+                                    soundFX.playError();
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+        }
+
+        function spawnParticles(x, y, color) {
+            for (let i = 0; i < 22; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 14,
+                    vy: (Math.random() - 0.5) * 14,
+                    life: 1.0,
+                    color: color,
+                    size: Math.random() * 5 + 3
+                });
+            }
+        }
+
+        function updateAndDrawParticles(ctx) {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.035;
+                
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                    continue;
+                }
+                
+                ctx.save();
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        function renderGameElements(ctx) {
+            // Render Drop Target Zones
+            currentDropZones.forEach(zone => {
+                ctx.save();
+                ctx.translate(zone.x, zone.y);
+                
+                ctx.fillStyle = zone.id === "zone-correct" ? "rgba(16, 185, 129, 0.28)" : "rgba(239, 68, 68, 0.28)";
+                ctx.strokeStyle = zone.id === "zone-correct" ? "#10B981" : "#EF4444";
+                ctx.lineWidth = 4;
+                ctx.setLineDash([8, 8]);
+                
+                ctx.beginPath();
+                ctx.roundRect(-zone.width/2, -zone.height/2, zone.width, zone.height, 18);
+                ctx.fill();
+                ctx.stroke();
+
+                // Un-mirror text drawing so Thai text reads correctly despite CSS canvas mirror
+                ctx.scale(-1, 1); 
+                ctx.fillStyle = "#1E293B";
+                const fontSize = window.innerWidth < 600 ? 13 : 17;
+                ctx.font = `bold ${fontSize}px 'Kanit', sans-serif`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText(zone.label, 0, 0);
+                
+                ctx.restore();
+            });
+
+            // Render Draggable Game Items
+            currentLevelItems.forEach(item => {
+                if (item.isMatched) return;
+
+                ctx.save();
+                ctx.translate(item.x, item.y);
+
+                const boxW = Math.min(230, window.innerWidth * 0.32);
+                const boxH = 72;
+
+                ctx.fillStyle = item.isDragging ? "rgba(255, 255, 255, 0.98)" : "rgba(255, 255, 255, 0.88)";
+                ctx.shadowColor = item.isDragging ? "rgba(13, 148, 136, 0.45)" : "rgba(0, 0, 0, 0.15)";
+                ctx.shadowBlur = item.isDragging ? 22 : 10;
+                ctx.beginPath();
+                ctx.roundRect(-boxW/2, -boxH/2, boxW, boxH, 14);
+                ctx.fill();
+
+                ctx.strokeStyle = item.isDragging ? "#0D9488" : "#CBD5E1";
+                ctx.lineWidth = item.isDragging ? 3.5 : 1.5;
+                ctx.stroke();
+
+                // Un-mirror item text
+                ctx.scale(-1, 1);
+                ctx.fillStyle = "#334155";
+                
+                let textFontSize = 14;
+                if (item.text.length > 25 || window.innerWidth < 600) textFontSize = 12;
+                if (item.text.length > 35 || window.innerWidth < 400) textFontSize = 10;
+                
+                ctx.font = `500 ${textFontSize}px 'Kanit', sans-serif`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                
+                ctx.fillText(item.text, 0, 0);
+
+                ctx.restore();
+            });
+        }
+    </script>
+</body>
+</html>
